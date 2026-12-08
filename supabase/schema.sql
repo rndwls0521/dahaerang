@@ -24,7 +24,7 @@ create sequence if not exists public.records_seq;
 create table if not exists public.records (
   couple_id uuid not null references public.couples(id) on delete cascade,
   id text not null,
-  kind text not null check (kind in ('memory', 'wish', 'profile')),
+  kind text not null check (kind in ('memory', 'wish', 'profile', 'trip')),
   data jsonb not null,
   updated_at bigint not null,
   deleted boolean not null default false,

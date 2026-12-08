@@ -7,7 +7,7 @@ import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 
 const SDK = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.117.3/+esm';
 const BUCKET = 'photos';
-const KIND = { memories: 'memory', wishes: 'wish', meta: 'profile' };
+const KIND = { memories: 'memory', wishes: 'wish', meta: 'profile', trips: 'trip' };
 
 let client = null;
 let state = null; // { id:'sync', coupleId, code, cursor, outbox: {key: true}, lastSync }
@@ -104,7 +104,7 @@ export function markDirty(store, id) {
   flushTimer = setTimeout(() => flush(), 700);
 }
 async function queueAllLocal({ skipProfile = false } = {}) {
-  for (const store of ['memories', 'wishes']) for (const r of await db.all(store)) state.outbox[`${store}:${r.id}`] = true;
+  for (const store of ['memories', 'wishes', 'trips']) for (const r of await db.all(store)) state.outbox[`${store}:${r.id}`] = true;
   if (!skipProfile) state.outbox['meta:profile'] = true;
 }
 
@@ -130,7 +130,7 @@ export async function flush() {
     const keys = Object.keys(state.outbox);
     if (!keys.length) return;
     await ensureSession();
-    const items = [], sent = {};
+    const items = [];
     for (const key of keys) {
       const [store, id] = key.split(/:(.*)/s);
       const rec = await db.get(store, id);
@@ -139,20 +139,27 @@ export async function flush() {
       for (const pid of photoIds) if (pid) await uploadPhoto(pid);
       const data = { ...rec };
       if (store === 'meta') { delete data.lastBackup; data.id = 'profile'; }
-      items.push({ id: store === 'meta' ? 'profile' : id, kind: KIND[store], data, updated_at: rec.updatedAt || 0, deleted: !!rec.deleted });
-      sent[key] = rec.updatedAt || 0;
+      items.push({ key, sentAt: rec.updatedAt || 0, row: { id: store === 'meta' ? 'profile' : id, kind: KIND[store], data, updated_at: rec.updatedAt || 0, deleted: !!rec.deleted } });
     }
-    for (let i = 0; i < items.length; i += 50) {
-      const { error } = await client.rpc('push_records', { p_couple: state.coupleId, p_items: items.slice(i, i + 50) });
-      if (error) throw error;
-    }
-    // 보내는 사이에 또 바뀐 건 남겨두기
-    for (const key of Object.keys(sent)) {
-      const [store, id] = key.split(/:(.*)/s);
-      const now = await db.get(store, id);
-      if (!now || (now.updatedAt || 0) === sent[key]) delete state.outbox[key];
+    // 종류별로 나눠 보내서, 한 종류가 실패해도 나머지는 올라가게
+    let firstError = null;
+    const byKind = {};
+    for (const it of items) (byKind[it.row.kind] ||= []).push(it);
+    for (const group of Object.values(byKind)) {
+      for (let i = 0; i < group.length; i += 50) {
+        const chunk = group.slice(i, i + 50);
+        const { error } = await client.rpc('push_records', { p_couple: state.coupleId, p_items: chunk.map((c) => c.row) });
+        if (error) { firstError ||= error; console.warn('push', chunk[0].row.kind, error.message); continue; }
+        // 보내는 사이에 또 바뀐 건 남겨두기
+        for (const c of chunk) {
+          const [store, id] = c.key.split(/:(.*)/s);
+          const now = await db.get(store, id);
+          if (!now || (now.updatedAt || 0) === c.sentAt) delete state.outbox[c.key];
+        }
+      }
     }
     await saveState();
+    if (firstError) throw firstError;
   })().finally(() => { flushing = null; });
   return flushing;
 }

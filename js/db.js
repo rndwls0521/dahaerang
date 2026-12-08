@@ -5,8 +5,8 @@
 // "최신 updatedAt 우선" 방식의 동기화를 바로 적용할 수 있습니다.
 
 const DB_NAME = 'dahaerang';
-const DB_VERSION = 1;
-export const STORES = ['meta', 'memories', 'wishes', 'photos'];
+const DB_VERSION = 2;
+export const STORES = ['meta', 'memories', 'wishes', 'photos', 'trips'];
 
 let dbPromise;
 

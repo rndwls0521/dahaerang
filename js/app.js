@@ -1,8 +1,9 @@
 import { db, uid } from './db.js';
 import { icon, heartFill } from './icons.js';
 import * as sync from './sync.js';
+import { createTrips } from './trips.js';
 
-export const APP_VERSION = '1.6.0';
+export const APP_VERSION = '1.7.0';
 
 /* ═════════════ 상수 ═════════════ */
 const CATS = [
@@ -29,6 +30,7 @@ const S = {
   profile: null,
   memories: [],
   wishes: [],
+  trips: [],
   photoURL: new Map(),
   cal: null,
   wishCat: 'all',
@@ -84,7 +86,7 @@ async function saveProfile() {
 }
 
 /* ═════════════ 상대 폰에서 온 변경 적용 ═════════════ */
-const STORE_OF = { memory: 'memories', wish: 'wishes' };
+const STORE_OF = { memory: 'memories', wish: 'wishes', trip: 'trips' };
 async function applyRemote(rows, { forceProfile = false } = {}) {
   let changed = false;
   for (const row of rows) {
@@ -268,7 +270,7 @@ let lastRoute = '';
 function render(keepScroll = false) {
   if (!S.profile.startDate) return renderOnboarding();
   const { name, param } = parseRoute();
-  const fn = { home: viewHome, calendar: viewCalendar, wish: viewWish, memories: viewMemories, memory: viewMemoryDetail, settings: viewSettings, birthdays: viewBirthdays }[name] || viewHome;
+  const fn = { home: viewHome, calendar: viewCalendar, wish: viewWish, memories: viewMemories, memory: viewMemoryDetail, settings: viewSettings, birthdays: viewBirthdays, trips: T.viewTrips, trip: T.viewTrip }[name] || viewHome;
   const v = view();
   const y = window.scrollY;
   const routeKey = name + '/' + (param || '');
@@ -376,6 +378,7 @@ function viewHome() {
       <div class="info"><div class="label">다음 데이트</div><div class="title">아직 계획이 없어요</div><div class="date">다음 데이트 날짜를 정해볼까요?</div></div>
       ${icon('plus', 20)}
     </button>`}
+    ${T.homeCard()}
   </section>
 
   ${soon ? `
@@ -453,10 +456,11 @@ function viewHome() {
 /* ═════════════ 캘린더 ═════════════ */
 function calData() {
   const map = {};
-  const add = (k, type, item) => { (map[k] ||= { mem: [], plan: [], anniv: [] })[type].push(item); };
+  const add = (k, type, item) => { (map[k] ||= { mem: [], plan: [], anniv: [], trip: [] })[type].push(item); };
   for (const m of live('memories')) for (const k of memDates(m)) add(k, 'mem', m);
   for (const w of live('wishes')) if (w.targetDate) add(w.targetDate, 'plan', w);
   for (const a of anniversaries()) add(a.date, 'anniv', a);
+  T.calEntries(add);
   return map;
 }
 function viewCalendar() {
@@ -477,12 +481,14 @@ function viewCalendar() {
       info.mem.length ? `<span class="mk mem">${heartFill(10)}</span>` : '',
       info.plan.some((w) => !w.done) ? '<i class="mk plan"></i>' : info.plan.length ? '<i class="mk done"></i>' : '',
       info.anniv.length ? '<i class="mk anniv"></i>' : '',
+      info.trip.length ? '<i class="mk trip"></i>' : '',
     ].join('') : '';
     html += `<button class="${cls}" data-act="pick" data-date="${k}">${cover ? `<div class="bgimg">${photoImg(cover.photoIds[0])}</div>` : ''}<span class="n">${d.getDate()}</span><span class="marks">${marks}</span></button>`;
   }
-  const info = data[sel] || { mem: [], plan: [], anniv: [] };
+  const info = data[sel] || { mem: [], plan: [], anniv: [], trip: [] };
   const isPast = sel <= t;
   const items = [
+    ...info.trip.map(T.calRow),
     ...info.anniv.map((a) => `<div class="row-item"><div class="em anniv">${a.emoji}</div><div class="tx"><b>${esc(a.title)}</b><small>기념일 · ${dLabel(a.date)}</small></div></div>`),
     ...info.mem.map((x) => `<button class="row-item" style="width:100%;text-align:left" data-act="go" data-to="memory/${x.id}"><div class="em">${x.photoIds?.length ? photoImg(x.photoIds[0]) : esc(x.mood || '💗')}</div><div class="tx"><b>${esc(x.title)}</b><small>${x.type === 'trip' ? '✈️ 여행' : '💕 데이트'}${x.place ? ' · ' + esc(x.place) : ''}</small></div>${icon('right', 18)}</button>`),
     ...info.plan.map((w) => `<div class="row-item"><button class="check ${w.done ? 'on' : ''}" data-act="toggle-wish" data-id="${w.id}">${icon('check', 16)}</button><button class="tx" style="text-align:left" data-act="edit-wish" data-id="${w.id}"><b>${esc(w.title)}</b><small>${catOf(w.category).emoji} ${w.done ? '완료했어요' : '계획된 일정 · ' + dLabel(w.targetDate)}</small></button></div>`),
@@ -496,7 +502,7 @@ function viewCalendar() {
     </div>
     <div class="weekdays">${WEEK.map((w) => `<div>${w}</div>`).join('')}</div>
     <div class="days">${html}</div>
-    <div class="legend"><span><span class="mk mem">${heartFill(10)}</span>추억</span><span><i class="mk plan"></i>계획</span><span><i class="mk anniv"></i>기념일</span></div>
+    <div class="legend"><span><span class="mk mem">${heartFill(10)}</span>추억</span><span><i class="mk plan"></i>계획</span><span><i class="mk anniv"></i>기념일</span><span><i class="mk trip"></i>여행</span></div>
   </section>
   <section class="day-panel">
     <div class="head"><h3>${fmtMD(sel)}</h3><span class="dplus">${relDay(sel) > 0 ? '우리 ' + relDay(sel) + '일째' : ''}</span></div>
@@ -780,7 +786,7 @@ function viewSettings() {
   <div class="set-group">${person('me', p.me, '남자친구')}${person('her', p.her, '여자친구')}</div>
   <div class="set-group"><button class="set-row" data-act="share-app"><div class="l">💌 ${esc(p.her.name)}에게 앱 보내기</div><div class="r">${icon('right', 16)}</div></button></div>
 
-  <div class="set-group"><button class="set-row" data-act="go" data-to="birthdays"><div class="l">🎂 생일 관리 (양력·음력)</div><div class="r">${icon('right', 16)}</div></button></div>
+  <div class="set-group"><button class="set-row" data-act="go" data-to="birthdays"><div class="l">🎂 생일 관리 (양력·음력)</div><div class="r">${icon('right', 16)}</div></button><button class="set-row" data-act="go" data-to="trips"><div class="l">🧳 우리 여행 계획</div><div class="r">${icon('right', 16)}</div></button></div>
 
   <div class="set-title">우리의 시작</div>
   <div class="set-group">
@@ -811,6 +817,7 @@ function viewSettings() {
 }
 
 const afterRender = {
+  trip: (v) => T.afterTrip(v),
   calendar(v) {
     const cal = $('#cal', v);
     let sx = 0, sy = 0;
@@ -1239,6 +1246,7 @@ function plusSheet() {
     <button class="action-item" data-a="memory"><div class="em">📸</div><div><b>추억 기록하기</b><small>오늘 혹은 지난 데이트·여행</small></div></button>
     <button class="action-item" data-a="plan"><div class="em">📅</div><div><b>데이트 일정 잡기</b><small>날짜를 정해서 캘린더에 쏙</small></div></button>
     <button class="action-item" data-a="wish"><div class="em">✍️</div><div><b>하고 싶은 것 적기</b><small>사소한 것도, 버킷리스트도</small></div></button>
+    <button class="action-item" data-a="trip"><div class="em">🧳</div><div><b>여행 계획 짜기</b><small>항공·숙소·가볼 곳을 한곳에</small></div></button>
   </div>`, (s) => {
     s.body.addEventListener('click', async (e) => {
       const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
@@ -1252,6 +1260,7 @@ function plusSheet() {
       if (a === 'memory') memoryForm(null, { date: calSelPast() });
       if (a === 'plan') wishForm(null, { targetDate: calSelFuture(), category: 'date' });
       if (a === 'wish') wishForm(null);
+      if (a === 'trip') T.tripForm(null);
     });
   });
 }
@@ -1280,7 +1289,7 @@ const dataURLToBlob = async (u) => (await fetch(u)).blob();
 async function exportData() {
   toast('백업 파일을 만드는 중… ⏳');
   const photos = await db.all('photos');
-  const out = { app: 'dahaerang', version: 1, exportedAt: new Date().toISOString(), profile: S.profile, memories: S.memories, wishes: S.wishes, photos: [] };
+  const out = { app: 'dahaerang', version: 1, exportedAt: new Date().toISOString(), profile: S.profile, memories: S.memories, wishes: S.wishes, trips: S.trips, photos: [] };
   for (const p of photos) {
     if (!p.blob && !p.thumb) continue;
     out.photos.push({ id: p.id, createdAt: p.createdAt, blob: p.blob ? await blobToDataURL(p.blob) : null, thumb: p.thumb ? await blobToDataURL(p.thumb) : null });
@@ -1315,6 +1324,7 @@ async function importData(file) {
   };
   await merge('memories', data.memories);
   await merge('wishes', data.wishes);
+  await merge('trips', data.trips);
   for (const p of data.photos || []) {
     if (await db.get('photos', p.id)) continue;
     await db.put('photos', { id: p.id, createdAt: p.createdAt, blob: p.blob ? await dataURLToBlob(p.blob) : null, thumb: p.thumb ? await dataURLToBlob(p.thumb) : null });
@@ -1394,6 +1404,7 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('submit', async (e) => {
   const f = e.target;
+  if (f.dataset.form === 'trip-check') { e.preventDefault(); await T.onSubmit(f); return; }
   if (f.dataset.form === 'quick-wish') {
     e.preventDefault();
     const title = f.elements.title.value.trim();
@@ -1453,11 +1464,15 @@ async function checkInbox() {
 }
 
 /* ═════════════ 시작 ═════════════ */
+let T = null; // 여행 모듈 (init에서 생성)
 async function init() {
-  const [profile, memories, wishes] = await Promise.all([db.get('meta', 'profile'), db.all('memories'), db.all('wishes')]);
+  const [profile, memories, wishes, trips] = await Promise.all([db.get('meta', 'profile'), db.all('memories'), db.all('wishes'), db.all('trips')]);
   S.profile = profile || { id: 'profile', me: { name: '', emoji: '🐻', birthday: '' }, her: { name: '다해', emoji: '🐰', birthday: '' }, startDate: '', countFromOne: true, custom: [], theme: 'pink' };
   S.memories = memories || [];
   S.wishes = wishes || [];
+  S.trips = trips || [];
+  T = createTrips({ S, esc, icon, $, $$, openSheet, toast, confirmDialog, saveRec, removeRec, rerender, go, uid, haptic, live, pad, toKey, parseKey, todayKey, addDays, diffDays, fmtDot, fmtMD, fmtFull, dLabel, WEEK, memoryForm, floatHearts });
+  Object.assign(actions, T.actions);
   applyTheme();
   render();
   try { navigator.storage?.persist?.(); } catch {}

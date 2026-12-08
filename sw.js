@@ -1,9 +1,9 @@
 // 오프라인에서도 앱이 열리도록 앱 파일을 캐시합니다.
 // 앱을 수정한 뒤 배포할 때는 VERSION 숫자를 올려주세요.
-const VERSION = 'dahaerang-v7';
+const VERSION = 'dahaerang-v8';
 const SHELL = [
   './', './index.html', './manifest.webmanifest',
-  './css/style.css', './js/app.js', './js/db.js', './js/icons.js', './js/sync.js', './js/config.js',
+  './css/style.css', './js/app.js', './js/db.js', './js/icons.js', './js/sync.js', './js/config.js', './js/trips.js',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png',
 ];
 
