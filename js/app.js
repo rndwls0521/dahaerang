@@ -3,7 +3,7 @@ import { icon, heartFill } from './icons.js';
 import * as sync from './sync.js';
 import { createTrips } from './trips.js';
 
-export const APP_VERSION = '1.7.0';
+export const APP_VERSION = '1.7.1';
 
 /* ═════════════ 상수 ═════════════ */
 const CATS = [
@@ -717,7 +717,7 @@ function bdayForm(key) {
 /* ═════════════ 커플 연결 UI ═════════════ */
 const ago = (t) => { if (!t) return '아직'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? '방금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
 const fmtCode = (c) => (c || '').replace(/(.{4})(?=.)/g, '$1-');
-const STATUS_TEXT = { idle: '✅ 동기화됨', syncing: '⏳ 동기화 중…', offline: '📴 오프라인 (연결되면 자동 전송)', error: '⚠️ 동기화 오류 (잠시 후 다시 시도)', lost: '🔑 다시 연결이 필요해요', off: '' };
+const STATUS_TEXT = { idle: '✅ 동기화됨', syncing: '⏳ 동기화 중…', offline: '📴 오프라인 (연결되면 자동 전송)', error: '⚠️ 동기화 오류 (잠시 후 다시 시도)', lost: '🔑 다시 연결이 필요해요', update: '🛠️ 추억·위시는 동기화됨 · 여행은 서버 업데이트(SQL) 필요', off: '' };
 function syncRows() {
   const i = sync.getInfo();
   if (!i.configured) return `<div class="set-row"><div class="l">🛠️ 서버 준비 중</div><div class="r">곧 연결돼요</div></div>`;
@@ -1384,7 +1384,7 @@ const actions = {
   'sync-join': () => joinSheet(),
   'onboard-join': () => joinSheet({ fromOnboarding: true }),
   'sync-code': () => codeSheet(sync.getInfo().code),
-  'sync-now': async () => { await sync.syncNow(); rerender(); toast(sync.getInfo().status === 'idle' ? '동기화 완료 ✅' : '동기화하지 못했어요'); },
+  'sync-now': async () => { await sync.syncNow(); rerender(); { const st = sync.getInfo().status; toast(st === 'idle' ? '동기화 완료 ✅' : st === 'update' ? '추억·위시는 동기화 완료 · 여행은 서버 업데이트 후 넘어가요' : '동기화하지 못했어요'); } },
   'sync-unlink': async () => {
     if (!(await confirmDialog({ title: '연결을 해제할까요?', text: '이 폰의 기록은 남지만 더 이상 상대 폰과 동기화되지 않아요. 같은 코드로 다시 연결할 수 있어요.', ok: '해제', danger: true }))) return;
     await sync.unlink(); rerender(); toast('연결을 해제했어요');

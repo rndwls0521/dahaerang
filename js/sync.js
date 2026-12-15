@@ -131,18 +131,20 @@ export async function flush() {
     if (!keys.length) return;
     await ensureSession();
     const items = [];
+    let firstError = null;
     for (const key of keys) {
       const [store, id] = key.split(/:(.*)/s);
       const rec = await db.get(store, id);
       if (!rec) { delete state.outbox[key]; continue; }
       const photoIds = store === 'meta' ? [rec.me?.photoId, rec.her?.photoId] : rec.photoIds || [];
-      for (const pid of photoIds) if (pid) await uploadPhoto(pid);
+      // 사진 하나가 실패해도 다른 기록은 계속 올리기 (이 기록은 다음에 다시 시도)
+      try { for (const pid of photoIds) if (pid) await uploadPhoto(pid); }
+      catch (e) { firstError ||= e; console.warn('photo', key, e?.message); continue; }
       const data = { ...rec };
       if (store === 'meta') { delete data.lastBackup; data.id = 'profile'; }
       items.push({ key, sentAt: rec.updatedAt || 0, row: { id: store === 'meta' ? 'profile' : id, kind: KIND[store], data, updated_at: rec.updatedAt || 0, deleted: !!rec.deleted } });
     }
     // 종류별로 나눠 보내서, 한 종류가 실패해도 나머지는 올라가게
-    let firstError = null;
     const byKind = {};
     for (const it of items) (byKind[it.row.kind] ||= []).push(it);
     for (const group of Object.values(byKind)) {
@@ -187,12 +189,16 @@ export async function syncNow() {
   try {
     setStatus('syncing');
     await ensureSession();
-    await flush();
+    // 올리기가 실패해도 받기는 꼭 하기 (예전엔 올리기 오류 때문에 상대 기록을 못 받았음)
+    let pushErr = null;
+    try { await flush(); } catch (e) { pushErr = e; }
     await pull();
     state.lastSync = Date.now();
     await saveState();
+    if (pushErr) throw pushErr;
     setStatus('idle');
   } catch (e) {
+    if (/records_kind_check/.test(e?.message || '')) { console.warn('sync: 서버 SQL 업데이트 필요'); setStatus('update'); return; }
     console.warn('sync', e);
     setStatus(navigator.onLine ? 'error' : 'offline');
   }
