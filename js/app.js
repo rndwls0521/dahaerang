@@ -3,7 +3,7 @@ import { icon, heartFill } from './icons.js';
 import * as sync from './sync.js';
 import { createTrips } from './trips.js';
 
-export const APP_VERSION = '1.7.2';
+export const APP_VERSION = '1.7.3';
 
 /* ═════════════ 상수 ═════════════ */
 const CATS = [
@@ -116,13 +116,15 @@ async function applyRemote(rows, { forceProfile = false } = {}) {
   if (changed) refreshSoon();
   return changed;
 }
+// 입력칸에 실제로 글자를 쓰고 있을 때만 '입력 중'으로 봐요 (빈 칸에 커서만 있는 건 무시)
+const isTyping = () => { const a = document.activeElement; return !!(a?.matches?.('input:not([type=date]):not([type=file]), textarea') && a.value); };
 let refreshTimer = null;
 function refreshSoon() {
   clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
     if (!S.profile.startDate) return;
     // 입력 중일 때는 화면을 다시 그리지 않고, 창이 닫히면 반영
-    if (sheets.length || document.activeElement?.matches?.('input, textarea')) { S.pendingRender = true; return; }
+    if (sheets.length || isTyping()) { S.pendingRender = true; return; }
     rerender();
   }, 250);
 }
@@ -731,7 +733,42 @@ function syncRows() {
     <button class="set-row" data-act="sync-code"><div class="l">🔑 연결 코드</div><div class="r"><b class="code">${fmtCode(i.code)}</b> ${icon('right', 16)}</div></button>
     <button class="set-row" data-act="sync-now"><div class="l">🔄 지금 동기화</div><div class="r">${icon('right', 16)}</div></button>
     <button class="set-row" data-act="sync-join"><div class="l">⌨️ 다른 코드로 연결하기<small class="sub">상대가 만든 코드로 옮겨 연결 (이 폰 기록은 합쳐져요)</small></div><div class="r">${icon('right', 16)}</div></button>
+    <button class="set-row" data-act="sync-check"><div class="l">🩺 동기화 점검<small class="sub">안 맞을 때 눌러서 확인하고 다시 맞추기</small></div><div class="r">${icon('right', 16)}</div></button>
     <button class="set-row" data-act="sync-unlink"><div class="l" style="color:#e2577a">연결 해제</div></button>`;
+}
+async function syncCheckSheet() {
+  const s = openSheet('동기화 점검 🩺', '<div class="empty" style="padding:30px">점검 중… ⏳</div>');
+  const d = await sync.diagnose();
+  const t = (ms) => (ms ? new Date(Number(ms)).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '없음');
+  const ok = (b) => (b ? '✅' : '⚠️');
+  const rows = [
+    [ok(d.online), '인터넷', d.online ? '연결됨' : '끊김'],
+    [ok(d.status === 'idle'), '상태', (STATUS_TEXT[d.status] || d.status) + (d.lastError ? ` · ${d.lastError}` : '')],
+    [ok(d.amMember), '이 폰 연결', d.amMember ? '정상' : '이 폰이 연결에서 빠져 있어요'],
+    [ok(d.members > 1), '연결된 폰', d.members != null ? `${d.members}대` : '-'],
+    [ok(!d.outbox), '아직 못 올린 기록', `${d.outbox}개`],
+    [ok(!d.missing), '아직 못 받은 기록', d.missing != null ? `${d.missing}개` : '-'],
+    ['📤', '이 폰이 마지막으로 올린 때', t(d.lastByMe)],
+    ['📥', '상대 폰이 마지막으로 올린 때', t(d.lastByOthers)],
+    ['🗂️', '서버에 있는 기록', d.serverTotal != null ? `${d.serverTotal}개 (내 폰 ${d.byMe} · 상대 ${d.byOthers})` : '-'],
+    [ok(d.realtime === 'joined'), '실시간 연결', d.realtime === 'joined' ? '켜짐' : d.realtime],
+  ];
+  const text = `다해랑 v${APP_VERSION} 점검\n` + Object.entries(d).map(([k, v]) => `${k}: ${k === 'me' ? String(v).slice(0, 8) : v}`).join('\n');
+  s.body.innerHTML = `
+    ${d.checkError ? `<div class="card tnote">⚠️ 서버 확인 실패: ${esc(d.checkError)}</div>` : ''}
+    <div class="set-group">${rows.map(([e, l, v]) => `<div class="set-row"><div class="l">${e} ${l}</div><div class="r" style="text-align:right;max-width:55%">${esc(String(v))}</div></div>`).join('')}</div>
+    <button class="btn block" data-repair style="margin-top:14px">🔄 전체 다시 맞추기</button>
+    <p class="hint" style="margin-top:8px">기록은 지워지지 않아요. 두 폰 기록을 처음부터 다시 주고받고, 같은 기록은 더 최근에 고친 쪽으로 맞춰져요.</p>
+    <button class="btn ghost block" data-copy style="margin-top:10px">📋 점검 내용 복사</button>`;
+  $('[data-copy]', s.body).addEventListener('click', async () => { try { await navigator.clipboard.writeText(text); toast('복사했어요. 그대로 붙여넣어 보내주세요 📋'); } catch { toast('복사하지 못했어요'); } });
+  $('[data-repair]', s.body).addEventListener('click', async (e) => {
+    e.target.disabled = true; e.target.textContent = '맞추는 중… ⏳';
+    await sync.repair();
+    await s.close();
+    rerender();
+    toast(sync.getInfo().status === 'idle' ? '다시 맞췄어요 ✅' : '일부 실패했어요. 점검을 다시 눌러 확인해주세요');
+    syncCheckSheet();
+  });
 }
 function codeSheet(code) {
   openSheet('연결 코드 💞', `
@@ -1389,6 +1426,7 @@ const actions = {
   'sync-join': () => joinSheet(),
   'onboard-join': () => joinSheet({ fromOnboarding: true }),
   'sync-code': () => codeSheet(sync.getInfo().code),
+  'sync-check': () => syncCheckSheet(),
   'sync-now': async () => { await sync.syncNow(); rerender(); { const st = sync.getInfo().status; toast(st === 'idle' ? '동기화 완료 ✅' : st === 'update' ? '추억·위시는 동기화 완료 · 여행은 서버 업데이트 후 넘어가요' : '동기화하지 못했어요'); } },
   'sync-unlink': async () => {
     if (!(await confirmDialog({ title: '연결을 해제할까요?', text: '이 폰의 기록은 남지만 더 이상 상대 폰과 동기화되지 않아요. 같은 코드로 다시 연결할 수 있어요.', ok: '해제', danger: true }))) return;
@@ -1442,6 +1480,14 @@ document.addEventListener('change', async (e) => {
   else if (k === 'import') { const f = el.files[0]; el.value = ''; if (f) await importData(f); }
 });
 window.addEventListener('hashchange', () => render());
+// 입력 중이라 미뤄둔 화면 갱신은 입력이 끝나면 반영 (예전엔 다른 화면으로 가기 전까지 안 바뀌었음)
+document.addEventListener('focusout', () => {
+  setTimeout(() => {
+    if (!S.pendingRender || sheets.length || isTyping()) return;
+    S.pendingRender = false;
+    rerender();
+  }, 300);
+});
 
 /* ═════════════ 우편함 (PC에서 적은 위시를 폰으로 보내기) ═════════════ */
 // inbox.json에 있는 위시 중 이 폰에 아직 없는 id만 한 번 추가합니다.
@@ -1492,6 +1538,7 @@ async function init() {
   // 날짜가 바뀌었을 때만 D-day 갱신 (입력 중인 내용이 날아가지 않게)
   let day = todayKey();
   document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && S.pendingRender && !sheets.length && !isTyping()) { S.pendingRender = false; rerender(); return; }
     if (document.hidden || sheets.length || day === todayKey()) return;
     day = todayKey();
     rerender();

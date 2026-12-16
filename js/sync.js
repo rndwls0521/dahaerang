@@ -227,6 +227,49 @@ function subscribe() {
     .subscribe();
 }
 
+/* ───── 점검 / 다시 맞추기 ───── */
+// 이 폰과 서버 상태를 한 번에 확인해서, 어디서 막히는지 볼 수 있게 해요.
+export async function diagnose() {
+  const out = { status, lastError, code: state?.code || '', linked: isLinked(), online: navigator.onLine, outbox: state ? Object.keys(state.outbox).length : 0, cursor: state?.cursor || 0, lastSync: state?.lastSync || 0, realtime: channel?.state || '없음' };
+  if (!isLinked()) return out;
+  try {
+    const s = await ensureSession();
+    out.me = s.user.id;
+    const { data: mem, error: me } = await client.from('members').select('user_id').eq('couple_id', state.coupleId);
+    if (me) throw me;
+    out.members = mem.length;
+    out.amMember = mem.some((m) => m.user_id === s.user.id);
+    const { data: recs, error: re } = await client.from('records').select('id,kind,updated_by,updated_at,seq').eq('couple_id', state.coupleId).order('seq', { ascending: false }).limit(3000);
+    if (re) throw re;
+    out.serverTotal = recs.length;
+    out.serverMaxSeq = recs[0]?.seq || 0;
+    out.byMe = recs.filter((r) => r.updated_by === s.user.id).length;
+    out.byOthers = recs.length - out.byMe;
+    out.lastByMe = recs.find((r) => r.updated_by === s.user.id)?.updated_at || 0;
+    out.lastByOthers = recs.find((r) => r.updated_by && r.updated_by !== s.user.id)?.updated_at || 0;
+    // 서버에 있는데 이 폰에 없거나 더 오래된 기록 수
+    const STORE = { memory: 'memories', wish: 'wishes', trip: 'trips' };
+    let missing = 0;
+    for (const r of recs) {
+      const st = STORE[r.kind]; if (!st) continue;
+      const loc = await db.get(st, r.id);
+      if (!loc || (loc.updatedAt || 0) < Number(r.updated_at)) missing++;
+    }
+    out.missing = missing;
+  } catch (e) { out.checkError = String(e?.message || e).slice(0, 200); }
+  return out;
+}
+// 처음부터 다시 받기 + 이 폰 기록 전부 다시 올리기 (기록은 지워지지 않고, 더 최근에 고친 쪽으로 합쳐져요)
+export async function repair() {
+  if (!isLinked()) return;
+  state.cursor = 0;
+  await queueAllLocal();
+  await saveState();
+  if (channel) { try { await client.removeChannel(channel); } catch {} channel = null; }
+  await syncNow();
+  subscribe();
+}
+
 /* ───── 사진 ───── */
 export async function downloadPhoto(pid, full) {
   if (!isLinked() || !navigator.onLine) return null;
