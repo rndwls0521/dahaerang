@@ -3,7 +3,7 @@ import { icon, heartFill } from './icons.js';
 import * as sync from './sync.js';
 import { createTrips } from './trips.js';
 
-export const APP_VERSION = '1.7.1';
+export const APP_VERSION = '1.7.2';
 
 /* ═════════════ 상수 ═════════════ */
 const CATS = [
@@ -724,10 +724,13 @@ function syncRows() {
   if (!i.linked) return `
     <button class="set-row" data-act="sync-create"><div class="l">🔗 연결 코드 만들기<small class="sub">내가 먼저 만들고 상대에게 알려주기</small></div><div class="r">${icon('right', 16)}</div></button>
     <button class="set-row" data-act="sync-join"><div class="l">⌨️ 연결 코드 입력하기<small class="sub">상대가 만든 코드로 연결</small></div><div class="r">${icon('right', 16)}</div></button>`;
+  const alone = i.members === 1;
   return `
-    <div class="set-row"><div class="l">${STATUS_TEXT[i.status] || '💞 연결됨'}</div><div class="r">${ago(i.lastSync)}</div></div>
+    <div class="set-row"><div class="l">${STATUS_TEXT[i.status] || '💞 연결됨'}${i.status === 'error' && i.lastError ? `<small class="sub">${esc(i.lastError)}</small>` : ''}</div><div class="r">${ago(i.lastSync)}</div></div>
+    ${alone ? `<div class="set-row warn"><div class="l">⚠️ 아직 상대 폰이 이 코드로 연결되지 않았어요<small class="sub">상대 폰에서 <b>연결 코드 입력하기</b>에 아래 코드를 넣어주세요. 두 폰이 각자 코드를 만들었다면 한쪽에서 <b>다른 코드로 연결하기</b>로 상대 코드를 넣으면 돼요.</small></div></div>` : i.members > 1 ? `<div class="set-row"><div class="l">💞 상대 폰과 연결돼 있어요</div></div>` : ''}
     <button class="set-row" data-act="sync-code"><div class="l">🔑 연결 코드</div><div class="r"><b class="code">${fmtCode(i.code)}</b> ${icon('right', 16)}</div></button>
     <button class="set-row" data-act="sync-now"><div class="l">🔄 지금 동기화</div><div class="r">${icon('right', 16)}</div></button>
+    <button class="set-row" data-act="sync-join"><div class="l">⌨️ 다른 코드로 연결하기<small class="sub">상대가 만든 코드로 옮겨 연결 (이 폰 기록은 합쳐져요)</small></div><div class="r">${icon('right', 16)}</div></button>
     <button class="set-row" data-act="sync-unlink"><div class="l" style="color:#e2577a">연결 해제</div></button>`;
 }
 function codeSheet(code) {
@@ -754,6 +757,8 @@ function joinSheet({ fromOnboarding = false } = {}) {
       e.preventDefault();
       const btn = $('[type=submit]', f); btn.disabled = true; btn.textContent = '연결 중…';
       try {
+        const cur = sync.getInfo();
+        if (cur.linked && f.code.value.replace(/[^0-9a-z]/gi, '').toUpperCase() === cur.code) { btn.disabled = false; btn.textContent = '연결하기 💞'; return toast('지금 연결된 코드와 같아요 🙂'); }
         await sync.joinCouple(f.code.value);
         await s.close();
         toast('연결됐어요! 이제 두 폰이 같이 움직여요 💞');

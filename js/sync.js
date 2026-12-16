@@ -15,11 +15,13 @@ let hooks = {};
 let flushTimer = null;
 let flushing = null;
 let channel = null;
-let status = 'off'; // off | idle | syncing | offline | error | lost
+let status = 'off'; // off | idle | syncing | offline | error | lost | update
+let members = 0; // 이 연결에 들어온 폰 수 (1이면 상대가 아직 연결 안 함)
+let lastError = '';
 
 export const isConfigured = () => !!(SUPABASE_URL && SUPABASE_KEY);
 export const isLinked = () => !!state?.coupleId;
-export const getInfo = () => ({ status, code: state?.code || '', lastSync: state?.lastSync || 0, configured: isConfigured(), linked: isLinked() });
+export const getInfo = () => ({ status, members, lastError, code: state?.code || '', lastSync: state?.lastSync || 0, configured: isConfigured(), linked: isLinked() });
 
 function setStatus(s) { status = s; hooks.onStatus?.(s); }
 async function saveState() { if (state) await db.put('meta', state); }
@@ -76,6 +78,8 @@ export async function joinCouple(code, { preferRemoteProfile = true } = {}) {
   const { data, error } = await client.rpc('join_couple', { p_code: code });
   if (error) throw new Error(/invalid code/.test(error.message) ? '코드가 맞지 않아요' : error.message);
   const row = Array.isArray(data) ? data[0] : data;
+  // 이미 다른 코드로 연결돼 있었다면 그 연결의 실시간 알림은 끊고 새 연결로 옮겨요
+  if (channel) { try { await client.removeChannel(channel); } catch {} channel = null; }
   state = { id: 'sync', coupleId: row.couple_id, code: row.code, cursor: 0, outbox: {}, lastSync: 0 };
   await saveState();
   // 먼저 상대 기록을 전부 받고(프로필은 상대 것 우선), 그다음 내 기록을 합쳐서 올려요.
@@ -166,6 +170,13 @@ export async function flush() {
   return flushing;
 }
 
+async function countMembers() {
+  try {
+    const { count, error } = await client.from('members').select('user_id', { count: 'exact', head: true }).eq('couple_id', state.coupleId);
+    if (!error && count != null) members = count;
+  } catch {}
+}
+
 /* ───── 받기 ───── */
 async function pull({ forceProfile = false } = {}) {
   let changed = false;
@@ -195,9 +206,12 @@ export async function syncNow() {
     await pull();
     state.lastSync = Date.now();
     await saveState();
+    await countMembers();
     if (pushErr) throw pushErr;
+    lastError = '';
     setStatus('idle');
   } catch (e) {
+    lastError = String(e?.message || e).slice(0, 160);
     if (/records_kind_check/.test(e?.message || '')) { console.warn('sync: 서버 SQL 업데이트 필요'); setStatus('update'); return; }
     console.warn('sync', e);
     setStatus(navigator.onLine ? 'error' : 'offline');

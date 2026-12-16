@@ -555,3 +555,5 @@ label.action-item { cursor: pointer; }
 .geo-list button.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-ink); }
 .geo-list small { font-size: 12px; }
 select.input { appearance: none; -webkit-appearance: none; }
+.set-row.warn { background: #fff6e5; }
+.set-row.warn small.sub { line-height: 1.55; }
